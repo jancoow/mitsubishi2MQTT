@@ -37,6 +37,7 @@ ESP8266WebServer server(80);  // ESP8266 web
 #include <ArduinoOTA.h>   // for OTA
 #include <HeatPump.h>     // SwiCago library: https://github.com/SwiCago/HeatPump
 //#include <Ticker.h>     // for LED status (Using a Wemos D1-Mini)
+#include "cn105_extra.h"  // outdoor power/energy/temp/runtime from raw CN105 packets
 #include "config.h"       // config file
 #include "html_common.h"  // common code HTML (like header, footer)
 #include "javascript_common.h"  // common code javascript (like refresh page)
@@ -163,6 +164,7 @@ void setup() {
       ha_settings_topic        = mqtt_topic + "/" + mqtt_fn + "/settings";
       ha_state_topic           = mqtt_topic + "/" + mqtt_fn + "/state";
       ha_debug_pckts_topic     = mqtt_topic + "/" + mqtt_fn + "/debug/packets";
+      ha_sensors_topic         = mqtt_topic + "/" + mqtt_fn + "/sensors";
       ha_debug_pckts_set_topic = mqtt_topic + "/" + mqtt_fn + "/debug/packets/set";
       ha_debug_logs_topic      = mqtt_topic + "/" + mqtt_fn + "/debug/logs";
       ha_debug_logs_set_topic  = mqtt_topic + "/" + mqtt_fn + "/debug/logs/set";
@@ -1388,7 +1390,42 @@ void hpCheckRemoteTemp(){
 }
 
 
+void haConfigSensor(const char* key, const char* name, const char* devClass, const char* stateClass, const char* unit, const char* entityCategory, const char* component = "sensor");
+
+String cn105Name(const char* name, uint8_t raw) {
+  if (name) return String(name);
+  char buf[6];
+  snprintf(buf, sizeof(buf), "0x%02x", raw);
+  return String(buf);
+}
+
+void hpSendExtraSensors() {
+  const size_t bufferSize = JSON_OBJECT_SIZE(12) + 128;
+  StaticJsonDocument<bufferSize> root;
+  if (cn105Extra.hasPower)   root["power"]        = cn105Extra.powerW;
+  if (cn105Extra.hasEnergy)  root["energy"]       = cn105Extra.energyKwh;
+  if (cn105Extra.hasOutdoor) root["outdoorTemp"]  = convertCelsiusToLocalUnit(cn105Extra.outdoorC, useFahrenheit);
+  if (cn105Extra.hasRuntime) root["runtimeHours"] = round(cn105Extra.runtimeMin / 6.0) / 10.0;
+  if (cn105Extra.hasTemp2)   root["temp2"]        = convertCelsiusToLocalUnit(cn105Extra.temp2C, useFahrenheit);
+  if (cn105Extra.hasOperating) root["operating"]  = cn105Extra.operating ? "ON" : "OFF";
+  if (cn105Extra.hasSubMode) {
+    root["subMode"]     = cn105Name(cn105SubModeName(cn105Extra.subMode), cn105Extra.subMode);
+    root["stage"]       = cn105Name(cn105StageName(cn105Extra.stage), cn105Extra.stage);
+    root["autoSubMode"] = cn105Name(cn105AutoSubModeName(cn105Extra.autoSubMode), cn105Extra.autoSubMode);
+  }
+  String mqttOutput;
+  serializeJson(root, mqttOutput);
+  // beginPublish: payload can exceed PubSubClient's default 256 byte buffer
+  mqtt_client.beginPublish(ha_sensors_topic.c_str(), mqttOutput.length(), false);
+  mqtt_client.print(mqttOutput);
+  mqtt_client.endPublish();
+  lastExtraSend = millis();
+}
+
 void hpPacketDebug(byte* packet, unsigned int length, const char* packetDirection) {
+  if (strcmp(packetDirection, "packetRecv") == 0 && cn105ParseExtra(packet, length, cn105Extra)) {
+    if (millis() - lastExtraSend > SEND_ROOM_TEMP_INTERVAL_MS) hpSendExtraSensors();
+  }
   if (_debugModePckts) {
     String message;
     for (unsigned int idx = 0; idx < length; idx++) {
@@ -1645,6 +1682,40 @@ void haConfig() {
   serializeJson(haConfig, mqttOutput);
   mqtt_client.beginPublish(ha_config_topic.c_str(), mqttOutput.length(), true);
   mqtt_client.print(mqttOutput);
+  mqtt_client.endPublish();
+
+  // extra sensors (outdoor unit power/energy, outdoor temp, runtime)
+  haConfigSensor("power", "Outdoor unit power", "power", "measurement", "W", nullptr);
+  haConfigSensor("energy", "Outdoor unit energy", "energy", "total_increasing", "kWh", nullptr);
+  haConfigSensor("outdoorTemp", "Outdoor temperature", "temperature", "measurement", useFahrenheit ? "\u00b0F" : "\u00b0C", nullptr);
+  haConfigSensor("runtimeHours", "Runtime", "duration", "total_increasing", "h", "diagnostic");
+  haConfigSensor("subMode", "Sub mode", nullptr, nullptr, nullptr, nullptr);
+  haConfigSensor("stage", "Stage", nullptr, nullptr, nullptr, nullptr);
+  haConfigSensor("autoSubMode", "Auto sub mode", nullptr, nullptr, nullptr, "diagnostic");
+  haConfigSensor("temp2", "Temperature 2 (unknown)", "temperature", "measurement", useFahrenheit ? "\u00b0F" : "\u00b0C", "diagnostic");
+  haConfigSensor("operating", "Compressor", "running", nullptr, nullptr, nullptr, "binary_sensor");
+}
+
+void haConfigSensor(const char* key, const char* name, const char* devClass, const char* stateClass, const char* unit, const char* entityCategory, const char* component) {
+  DynamicJsonDocument cfg(1024);
+  cfg["name"]        = name;
+  cfg["uniq_id"]     = getId() + "_" + key;
+  cfg["obj_id"]      = mqtt_fn + "_" + key;
+  cfg["stat_t"]      = ha_sensors_topic;
+  cfg["val_tpl"]     = String("{{ value_json.") + key + " if value_json." + key + " is defined else none }}";
+  if (devClass)   cfg["dev_cla"]      = devClass;
+  if (stateClass) cfg["stat_cla"]     = stateClass;
+  if (unit)       cfg["unit_of_meas"] = unit;
+  if (entityCategory) cfg["ent_cat"] = entityCategory;
+  cfg["avty_t"]      = ha_availability_topic;
+  cfg["exp_aft"]     = 600;
+  JsonObject dev = cfg.createNestedObject("device");
+  dev["ids"] = mqtt_fn;
+  String topic = others_haa_topic + "/" + component + "/" + mqtt_fn + "_" + key + "/config";
+  String out;
+  serializeJson(cfg, out);
+  mqtt_client.beginPublish(topic.c_str(), out.length(), true);
+  mqtt_client.print(out);
   mqtt_client.endPublish();
 }
 

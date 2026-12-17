@@ -16,7 +16,7 @@
 
 /*#define MY_LANGUAGE fr-FR // define your language*/
 
-const PROGMEM char* m2mqtt_version = "2023.8.0";
+const PROGMEM char* m2mqtt_version = "2023.8.0-cn105x2";
 
 //Define global variables for files
 #ifdef ESP32
@@ -74,6 +74,7 @@ String ha_wideVane_set_topic;
 String ha_settings_topic;
 String ha_state_topic;
 String ha_debug_pckts_topic;
+String ha_sensors_topic;
 String ha_debug_pckts_set_topic;
 String ha_debug_logs_topic;  
 String ha_debug_logs_set_topic;
@@ -100,6 +101,8 @@ uint8_t max_temp                    = 31; // Maximum temperature, in your select
 String temp_step                   = "1"; // Temperature setting step, check value from heatpump remote control
 
 // sketch settings
+Cn105Extra cn105Extra;           // last values parsed from raw CN105 packets
+unsigned long lastExtraSend = 0;
 const PROGMEM uint32_t SEND_ROOM_TEMP_INTERVAL_MS = 30000; // 45 seconds (anything less may cause bouncing)
 const PROGMEM uint32_t CHECK_REMOTE_TEMP_INTERVAL_MS = 300000; //5 minutes
 const PROGMEM uint32_t MQTT_RETRY_INTERVAL_MS = 1000; // 1 second

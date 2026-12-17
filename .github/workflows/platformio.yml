@@ -1,55 +1,35 @@
 on:
   push:
-  schedule:
-    - cron: "0 2 * * *"
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/cache@v3
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
         with:
           path: |
             ~/.cache/pip
             ~/.platformio/.cache
           key: ${{ runner.os }}-pio
-      - uses: actions/setup-python@v4
+      - uses: actions/setup-python@v5
         with:
-          python-version: '3.9'
+          python-version: '3.11'
       - name: Install PlatformIO Core
         run: pip install --upgrade platformio
 
-      - name: Build Generic8266(ESP-01)
-        run: |
-          pio run -e ESP8266-ESP01
-          mv .pio/build/ESP8266-ESP01/firmware.bin mitsubishi2MQTT_ESP8266-ESP01.bin
-
-      - name: Build WEMOS_D1_Mini
-        run: |
-          pio run -e WEMOS_D1_Mini
-          mv .pio/build/WEMOS_D1_Mini/firmware.bin mitsubishi2MQTT_WEMOS_D1_Mini.bin
+      - name: Test CN105 packet parser
+        run: g++ -Wall -Wextra test/cn105_extra_test.cpp -o cn105_test && ./cn105_test
 
       - name: Build ESP32DEV
         run: |
           pio run -e ESP32DEV
           mv .pio/build/ESP32DEV/firmware.bin mitsubishi2MQTT_ESP32DEV.bin
 
-      - name: Upload esp8266 artifacts
-        uses: actions/upload-artifact@v3
+      - name: Upload ESP32DEV firmware
+        uses: actions/upload-artifact@v4
         with:
-          name: mitsubishi2MQTT_ESP8266-ESP01.bin
-          path: mitsubishi2MQTT_ESP8266-ESP01.bin
-
-      - name: Upload esp32dev artifacts
-        uses: actions/upload-artifact@v3
-        with:
-          name: mitsubishi2MQTT_ESP32DEV.bin
+          name: mitsubishi2MQTT_ESP32DEV
           path: mitsubishi2MQTT_ESP32DEV.bin
-
-      - name: Upload WEMOS_D1_Mini artifacts
-        uses: actions/upload-artifact@v3
-        with:
-          name: mitsubishi2MQTT_WEMOS_D1_Mini.bin
-          path: mitsubishi2MQTT_WEMOS_D1_Mini.bin
